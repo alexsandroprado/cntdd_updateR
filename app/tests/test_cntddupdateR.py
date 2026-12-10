@@ -1,0 +1,112 @@
+# -*- coding: utf-8 -*-
+"""Testes das funções que interpretam a saída do winget, do Quarto e do R.
+
+Executar a partir da raiz do repositório:  python -m pytest app/tests
+"""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import cntddupdateR as app  # noqa: E402
+
+
+def test_vkey_ordena_versoes_numericamente():
+    assert app.vkey("4.10.0") > app.vkey("4.9.3")
+    assert app.vkey("v2025.10") == (2025, 10)
+    assert app.vkey(None) == ()
+
+
+def test_winget_list_com_versao_disponivel():
+    saida = ("Nome                 Id          Versão  Disponível Origem\n"
+             "--------------------------------------------------------\n"
+             "R for Windows 4.4.1  RProject.R  4.4.1   4.5.2      winget\n")
+    assert app.parse_winget_list(saida, "RProject.R") == ("4.4.1", "4.5.2")
+
+
+def test_winget_list_sem_atualizacao_e_id_parecido():
+    saida = "Rtools 4.5  RProject.Rtools  4.5.6608.6492  winget\n"
+    assert app.parse_winget_list(saida, "RProject.Rtools") == ("4.5.6608.6492", None)
+    # "RProject.R" não pode casar com "RProject.Rtools"
+    assert app.parse_winget_list(saida, "RProject.R") == (None, None)
+
+
+def test_winget_list_varias_versoes_instaladas():
+    saida = ("R for Windows 4.4.1  RProject.R  4.4.1  4.5.2  winget\n"
+             "R for Windows 4.5.2  RProject.R  4.5.2  winget\n")
+    assert app.parse_winget_list(saida, "RProject.R") == ("4.5.2", "4.5.2")
+
+
+def test_quarto_list_tools():
+    nao = "tinytex                   Not installed     ---           v2025.10\n"
+    sim = "tinytex                   Up to date        v2025.10      v2025.10\n"
+    nova = "tinytex                   Update available  v2024.11      v2025.10\n"
+    assert app.parse_quarto_tools(nao) == ("Not installed", None, "v2025.10")
+    assert app.parse_quarto_tools(sim) == ("Up to date", "v2025.10", "v2025.10")
+    assert app.parse_quarto_tools(nova) == ("Update available", "v2024.11", "v2025.10")
+    assert app.parse_quarto_tools("chromium  Not installed  ---  869685\n") == (None, None, None)
+
+
+def test_marcadores_do_r():
+    saida = "texto qualquer\nCNTDD_N 2\nCNTDD_PKG dplyr 1.1.3 1.1.4\nCNTDD_PKG rlang 1.1.4 1.1.6\nCNTDD_MISSING \n"
+    m = app.markers(saida)
+    assert m["CNTDD_N"] == [["2"]]
+    assert m["CNTDD_PKG"][1] == ["rlang", "1.1.4", "1.1.6"]
+    assert app.marker_value(m, "CNTDD_N") == "2"
+    assert app.marker_value(m, "CNTDD_MISSING") == "NA"
+    assert app.marker_value(m, "CNTDD_INEXISTENTE") == "NA"
+
+
+def test_limpeza_da_saida():
+    assert app.clean_line("  -  ") is None
+    assert app.clean_line("\\") is None
+    assert app.clean_line("  \u2588\u2588\u2588\u2592\u2592  40.0 MB / 85.1 MB") is None
+    assert app.clean_line("\x1b[0GBaixando\rInstalado com sucesso") == "Instalado com sucesso"
+    assert app.clean_line("==========") is None
+
+
+def test_pacote_concluido_em_ingles_e_portugues():
+    assert app.PKG_DONE_RE.search("package \u2018dplyr\u2019 successfully unpacked and MD5 sums checked")
+    assert app.PKG_DONE_RE.search("pacote \u2018data.table\u2019 desempacotado com sucesso e somas MD5 verificadas")
+    assert app.PKG_DONE_RE.search("* DONE (fixest)").group(2) == "fixest"
+
+
+def test_codigo_r_gerado_sem_marcadores_pendentes():
+    assert app.r_quote(r"C:\Program Files\R") == "'C:/Program Files/R'"
+    assert app.r_quote("D'Avila") == "'D\\'Avila'"
+    for codigo in (app.r_info("quarto"), app.r_after("quarto"),
+                   app.r_migrate_scan([("4.4.1", "4.4", r"C:\Program Files\R\R-4.4.1\library")]),
+                   app.r_migrate_install(["praise", "dplyr"]), app.r_verify(app.R_PACKAGES)):
+        assert "@@" not in codigo
+        assert '"' not in codigo  # o R recebe o código entre aspas duplas na linha de comando
+    assert app.CRAN_URL in app.r_info("quarto")
+
+
+def test_etapas_completas():
+    tipos = {"winget", "tinytex", "migrate", "cran_update", "rpkg", "verify"}
+    for etapa in app.STEPS:
+        assert etapa["kind"] in tipos
+        assert etapa["item"] and etapa["origem"] and etapa["comandos"]
+    assert app.R_PACKAGES == ["tidyverse", "contabilidados", "quarto"]
+    assert app.winget_meaning(0x8A15002B) == "nenhuma atualização disponível"
+
+
+def test_resumo_final():
+    linhas = [dict(state="ok", before="4.4.1", after="4.5.2", status="Atualizado"),
+              dict(state="same", before="3.10", after="3.10", status="Já estava em dia"),
+              dict(state="warn", before="", after="6 de 7 ok", status="1 problema")]
+    texto, contagem = app.summarize(linhas)
+    assert contagem["ok"] == 1 and contagem["warn"] == 1
+    assert texto == "1 item instalado ou atualizado, 1 já em dia, 1 com aviso."
+    resumo = app.summary_lines(linhas, ["Nota."])
+    assert resumo[0] == "R: 4.4.1 \u2192 4.5.2 (atualizado)"
+    assert resumo[1] == "RStudio: 3.10 (já estava em dia)"
+    assert resumo[2] == "Rtools: 6 de 7 ok (1 problema)"
+    assert resumo[-1] == "Nota."
+
+
+def test_formato_do_registro():
+    assert app.format_log("", "blank") == ""
+    assert app.format_log("saída", "out") == " " * 10 + "saída"
+    assert app.format_log("winget --version", "cmd").endswith("  $ winget --version")
