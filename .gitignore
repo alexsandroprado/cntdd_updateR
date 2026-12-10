@@ -1,0 +1,9 @@
+# Python e PyInstaller
+__pycache__/
+*.pyc
+.pytest_cache/
+app/build/
+app/dist/
+
+# Assinatura local
+*.pfx

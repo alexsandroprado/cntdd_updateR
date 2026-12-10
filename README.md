@@ -1,62 +1,81 @@
-# cntdd_updateR
-# 🧩 Atualizador Automático de R, RStudio e Rtools  
-**Projeto:** contabiliDados UFERSA  
-🔗 [http://contabilidados.com.br](http://contabilidados.com.br)
+# cntdd updateR
 
----
+Instala e atualiza, com um clique, o ambiente R usado no [contabiliDados](https://www.contabilidados.com.br) (UFERSA): R, RStudio, Rtools, Quarto, Pandoc, TinyTeX e os pacotes `tidyverse`, `contabilidados` e `quarto`. Cada comando executado, as versões antes e depois e a saída completa dos programas ficam visíveis na janela.
 
-## 📘 Descrição
+![Janela ao final de uma atualização](docs/janela-concluida.png)
 
-Este repositório contém um **script em Batch (.bat)** que automatiza todo o processo de **atualização do ambiente R no Windows**, incluindo:
+*Prévia da janela ao final de uma atualização (execução simulada).*
 
-- Atualização do **R** (sistema base)  
-- Atualização do **RStudio** (IDE)  
-- Atualização do **Rtools** (ferramentas de compilação)  
-- Atualização de **todos os pacotes R instalados**  
+## O que o aplicativo faz
 
-O script foi desenvolvido pelo projeto **contabiliDados UFERSA**, com o objetivo de facilitar a manutenção de ambientes R acadêmicos e profissionais, eliminando a necessidade de atualização manual.
+| Etapa | Origem | O que acontece |
+|---|---|---|
+| R, RStudio, Rtools, Quarto e Pandoc | winget | Instala o que falta e atualiza o que já existe |
+| TinyTeX | `quarto install tinytex` | Instala a distribuição LaTeX usada para gerar PDF e a adiciona ao PATH |
+| Pacotes do R anterior | CRAN | Quando o R muda de versão, reinstala os pacotes que você tinha na versão anterior, depois de mostrar a lista e pedir confirmação |
+| Pacotes do CRAN | `update.packages()` | Atualiza todos os pacotes instalados |
+| tidyverse, contabilidados e quarto | `install.packages()` | Instala ou atualiza os pacotes (e remove o antigo `cntdd`, se existir) |
+| Verificação do ambiente | testes locais | Carrega os pacotes, compila um código C com o Rtools, testa o Pandoc, gera um documento com o Quarto e confere o TinyTeX |
 
----
+Antes de começar, o aplicativo avisa se o RStudio ou outra sessão do R está aberta e oferece reabrir com permissão de administrador, se for o caso. Os pacotes R vêm de `https://cloud.r-project.org`, que direciona para o servidor do CRAN mais próximo.
 
-## ⚙️ Funcionalidades
+![Confirmação dos pacotes do R anterior](docs/pacotes-r-anterior.png)
 
-✅ **Verificação automática do Winget**
-- Caso o Winget (gerenciador de pacotes do Windows) não esteja instalado, o script realiza:
-  - Download do **App Installer** diretamente da Microsoft
-  - Instalação automática e orientação para reabrir o terminal
+## Como usar
 
-🔄 **Atualização completa do ambiente R**
-- Atualiza automaticamente:
-  - `RProject.R`
-  - `Posit.RStudio`
-  - `RProject.Rtools`
+1. Baixe o `cntddupdateR.exe` na página de [Releases](../../releases/latest).
+2. Feche o RStudio e outras sessões do R.
+3. Dê duplo clique no arquivo e clique em **Sim** no aviso de administrador.
+4. Confira a lista de etapas e clique em **Atualizar**.
 
-📦 **Atualização dos pacotes R**
-- Detecta automaticamente a versão mais recente do R instalada
-- Executa `update.packages()` com repositório CRAN oficial (`https://cran.r-project.org`)
+Passe o mouse sobre a coluna "Origem" para ver o comando exato de cada etapa. O botão **Salvar registro** grava tudo o que foi feito em um arquivo de texto.
 
-🎨 **Interface amigável no terminal**
-- Exibe arte ASCII e mensagens informativas com progresso da atualização
+### Modo silencioso (laboratórios)
 
----
+Em um prompt de comando aberto como administrador:
 
-## 🖥️ Como usar
+```
+cntddupdateR.exe --silencioso --registro="C:\registros\cntdd.txt"
+```
 
-1. **Baixe** o arquivo `atualiza_R.bat`  
-2. **Execute** o script como **Administrador**  
-3. O script fará automaticamente:
-   - Instalação do Winget (se necessário)
-   - Atualização de R, RStudio e Rtools
-   - Atualização dos pacotes R
+Sem `--registro`, o registro vai para `C:\ProgramData\cntdd_updateR\`. Códigos de saída: `0` sucesso, `1` concluído com avisos, `2` com falhas, `3` sem permissão de administrador, `4` winget ausente.
 
----
+O winget costuma não funcionar na conta de sistema usada por ferramentas de implantação; execute a partir de um usuário administrador. O TinyTeX é instalado no perfil do usuário que executou o aplicativo.
 
-## 📊 Exemplo de saída
+## Como compilar
 
-```bash
-Winget encontrado! Prosseguindo com atualizacao de R, RStudio e Rtools...
-Versao detectada: R-4.4.1
-Usando: "C:\Program Files\R\R-4.4.1\bin\Rscript.exe"
-Atualizando pacotes do R...
-Processo concluido! - contabiliDados UFERSA
+O executável é gerado automaticamente pelo GitHub Actions (`.github/workflows/compilar.yml`) a cada alteração, e publicado em uma Release quando uma tag `v*` é criada (por exemplo, `v2.0.0`, que deve coincidir com `APP_VERSION` em `app/cntddupdateR.py`).
 
+Para compilar no seu computador (Windows, Python 3.12):
+
+```
+cd app
+pip install -r requirements.txt
+python -m pytest tests
+pyinstaller --noconfirm cntddupdateR.spec
+```
+
+O executável fica em `app\dist\cntddupdateR.exe`. O script `app\assinar.ps1` assina uma cópia local com um certificado de assinatura de código.
+
+## Code signing policy
+
+Política de assinatura de código do projeto. A assinatura gratuita pela SignPath Foundation está em processo de solicitação; até a aprovação, os executáveis são publicados sem assinatura.
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- **Autores e revisores (committers and reviewers):** [Alexsandro Prado](https://github.com/alexsandroprado)
+- **Aprovadores (approvers):** [Alexsandro Prado](https://github.com/alexsandroprado)
+
+Somente executáveis compilados pelo GitHub Actions a partir do código deste repositório são enviados para assinatura, e cada assinatura é aprovada manualmente.
+
+### Privacidade
+
+Este programa não envia informações a outros sistemas em rede, exceto quando o usuário solicita a instalação ou atualização. Nesse caso, ele baixa programas e pacotes por meio do winget (Microsoft e fabricantes de cada programa), do CRAN (`cloud.r-project.org`) e do Quarto (TinyTeX, a partir do GitHub), que seguem as próprias políticas de privacidade. O aplicativo não coleta dados de uso.
+
+## Versão anterior (script .bat)
+
+Os arquivos `cntdd_updateR.bat`, `updateR.ps1` e `index.html` continuam neste repositório porque os links atuais apontam para eles. O script atualiza R, RStudio, Rtools e os pacotes R pelo terminal.
+
+## Licença
+
+[MIT](LICENSE). Projeto contabiliDados, UFERSA.
