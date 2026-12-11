@@ -1,4 +1,8 @@
-# cntdd updateR
+<p align="center">
+  <img src="docs/icone.png" width="128" height="128" alt="Ícone do cntdd updateR">
+</p>
+
+<h1 align="center">cntdd updateR</h1>
 
 Instala e atualiza, com um clique, o ambiente R usado no [contabiliDados](https://www.contabilidados.com.br) (UFERSA): R, RStudio, Rtools, Quarto, Pandoc, TinyTeX e os pacotes `tidyverse`, `contabilidados` e `quarto`. Cada comando executado, as versões antes e depois e a saída completa dos programas ficam visíveis na janela.
 
