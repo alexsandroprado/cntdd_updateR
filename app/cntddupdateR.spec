@@ -7,7 +7,7 @@
 #   pyinstaller --noconfirm cntddupdateR.spec
 #
 # A versão vem de APP_VERSION, em cntddupdateR.py, e é gravada nas propriedades do
-# executável (Nome do produto e Versão do produto), como exige a SignPath Foundation.
+# executável (Nome do produto, Versão do produto e Empresa).
 
 import re
 
