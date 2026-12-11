@@ -4,7 +4,7 @@
 
 <h1 align="center">cntdd updateR</h1>
 
-Instala e atualiza, com um clique, o ambiente R usado no [contabiliDados](https://www.contabilidados.com.br) (UFERSA): R, RStudio, Rtools, Quarto, Pandoc, TinyTeX e os pacotes `tidyverse`, `contabilidados` e `quarto`. Cada comando executado, as versões antes e depois e a saída completa dos programas ficam visíveis na janela.
+Instala e atualiza, com um clique, o ambiente R usado no [contabiliDados](https://www.contabilidados.com.br) (UFERSA): R, RStudio, Quarto, Pandoc, TinyTeX, os pacotes `tidyverse`, `contabilidados` e `quarto` e, se você quiser, o Rtools. Cada comando executado, as versões antes e depois e a saída completa dos programas ficam visíveis na janela.
 
 ![Janela ao final de uma atualização](docs/janela-concluida.png)
 
@@ -14,12 +14,13 @@ Instala e atualiza, com um clique, o ambiente R usado no [contabiliDados](https:
 
 | Etapa | Origem | O que acontece |
 |---|---|---|
-| R, RStudio, Rtools, Quarto e Pandoc | winget | Instala o que falta e atualiza o que já existe |
+| R, RStudio, Quarto e Pandoc | winget | Instala o que falta e atualiza o que já existe |
+| Rtools (opcional) | winget | Só entra na atualização se a caixa ao lado do nome estiver marcada. Ele serve para compilar pacotes a partir do código-fonte (do GitHub, por exemplo); os pacotes do CRAN para Windows não precisam dele. A caixa começa marcada se o Rtools já estiver instalado, e a escolha fica salva para as próximas vezes |
 | TinyTeX | `quarto install tinytex` | Instala a distribuição LaTeX usada para gerar PDF e a adiciona ao PATH |
 | Pacotes do R anterior | CRAN | Quando o R muda de versão, reinstala os pacotes que você tinha na versão anterior, depois de mostrar a lista e pedir confirmação |
 | Pacotes do CRAN | `update.packages()` | Atualiza todos os pacotes instalados |
 | tidyverse, contabilidados e quarto | `install.packages()` | Instala ou atualiza os pacotes (e remove o antigo `cntdd`, se existir) |
-| Verificação do ambiente | testes locais | Carrega os pacotes, compila um código C com o Rtools, testa o Pandoc, gera um documento com o Quarto e confere o TinyTeX |
+| Verificação do ambiente | testes locais | Carrega os pacotes, compila um código C com o Rtools (se ele estiver marcado ou instalado), testa o Pandoc, gera um documento com o Quarto e confere o TinyTeX |
 
 Antes de começar, o aplicativo avisa se o RStudio ou outra sessão do R está aberta e oferece reabrir com permissão de administrador, se for o caso. Os pacotes R vêm de `https://cloud.r-project.org`, que direciona para o servidor do CRAN mais próximo.
 
@@ -49,7 +50,7 @@ Em um prompt de comando aberto como administrador:
 cntddupdateR.exe --silencioso --registro="C:\registros\cntdd.txt"
 ```
 
-Sem `--registro`, o registro vai para `C:\ProgramData\cntdd_updateR\`. Códigos de saída: `0` sucesso, `1` concluído com avisos, `2` com falhas, `3` sem permissão de administrador, `4` winget ausente.
+Sem `--registro`, o registro vai para `C:\ProgramData\cntdd_updateR\`. O Rtools só é incluído se já estiver instalado; use `--rtools` para instalá-lo ou `--sem-rtools` para pulá-lo. Códigos de saída: `0` sucesso, `1` concluído com avisos, `2` com falhas, `3` sem permissão de administrador, `4` winget ausente.
 
 O winget costuma não funcionar na conta de sistema usada por ferramentas de implantação; execute a partir de um usuário administrador. O TinyTeX é instalado no perfil do usuário que executou o aplicativo.
 
