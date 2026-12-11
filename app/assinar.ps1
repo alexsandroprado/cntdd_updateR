@@ -21,15 +21,13 @@
     Importante: um certificado autoassinado apenas renova a assinatura que o updater.ps1 já
     tinha (a anterior venceu em 28/10/2026). Ele NÃO identifica o editor no aviso do Windows
     (UAC) nem reduz os alertas do SmartScreen nos computadores dos alunos. Para isso é preciso
-    um certificado emitido por uma autoridade certificadora ou o programa gratuito da
-    SignPath Foundation para projetos de código aberto.
+    um certificado emitido por uma autoridade certificadora.
 
     Arquivos assinados não podem ser editados depois: qualquer alteração em um script
     assinado exige rodar este script de novo.
 
-    Os executáveis publicados no GitHub são compilados pelo GitHub Actions e, quando a
-    SignPath estiver configurada, assinados por ela (veja .github/workflows/compilar.yml).
-    Este script serve para assinar cópias locais.
+    Os executáveis publicados no GitHub são compilados pelo GitHub Actions, sem assinatura
+    (veja .github/workflows/compilar.yml). Este script serve para assinar cópias locais.
 #>
 param(
     [string]$Pfx,

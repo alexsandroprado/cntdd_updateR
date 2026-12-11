@@ -28,6 +28,8 @@ Antes de começar, o aplicativo avisa se o RStudio ou outra sessão do R está a
 3. Dê duplo clique no arquivo e clique em **Sim** no aviso de administrador.
 4. Confira a lista de etapas e clique em **Atualizar**.
 
+O executável não tem assinatura digital. Por isso, na primeira vez o Windows pode mostrar o aviso "O Windows protegeu o computador": clique em **Mais informações** e depois em **Executar assim mesmo**. O código-fonte e a compilação ficam públicos neste repositório, para quem quiser conferir.
+
 Passe o mouse sobre a coluna "Origem" para ver o comando exato de cada etapa. O botão **Salvar registro** grava tudo o que foi feito em um arquivo de texto.
 
 ### Modo silencioso (laboratórios)
@@ -57,18 +59,7 @@ pyinstaller --noconfirm cntddupdateR.spec
 
 O executável fica em `app\dist\cntddupdateR.exe`. O script `app\assinar.ps1` assina uma cópia local com um certificado de assinatura de código.
 
-## Code signing policy
-
-Política de assinatura de código do projeto. A assinatura gratuita pela SignPath Foundation está em processo de solicitação; até a aprovação, os executáveis são publicados sem assinatura.
-
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
-
-- **Autores e revisores (committers and reviewers):** [Alexsandro Prado](https://github.com/alexsandroprado)
-- **Aprovadores (approvers):** [Alexsandro Prado](https://github.com/alexsandroprado)
-
-Somente executáveis compilados pelo GitHub Actions a partir do código deste repositório são enviados para assinatura, e cada assinatura é aprovada manualmente.
-
-### Privacidade
+## Privacidade
 
 Este programa não envia informações a outros sistemas em rede, exceto quando o usuário solicita a instalação ou atualização. Nesse caso, ele baixa programas e pacotes por meio do winget (Microsoft e fabricantes de cada programa), do CRAN (`cloud.r-project.org`) e do Quarto (TinyTeX, a partir do GitHub), que seguem as próprias políticas de privacidade. O aplicativo não coleta dados de uso.
 

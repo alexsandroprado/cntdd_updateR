@@ -2,14 +2,6 @@ name: Compilar
 
 # Testa o código, gera o cntddupdateR.exe em uma máquina Windows do GitHub e,
 # quando uma tag v* é publicada (por exemplo, v2.0.0), cria a Release com o executável.
-# Se a SignPath estiver configurada (variáveis e segredo abaixo), o executável da
-# Release é assinado por ela antes de ser publicado; sem isso, a Release sai sem assinatura.
-#
-# Configuração da SignPath (Settings > Secrets and variables > Actions):
-#   segredo   SIGNPATH_API_TOKEN
-#   variável  SIGNPATH_ORGANIZATION_ID
-#   variável  SIGNPATH_PROJECT_SLUG
-#   variável  SIGNPATH_SIGNING_POLICY_SLUG
 
 on:
   push:
@@ -20,12 +12,11 @@ on:
 
 permissions:
   contents: write
-  actions: read
 
 jobs:
   compilar:
     runs-on: windows-latest
-    timeout-minutes: 240
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
@@ -63,33 +54,15 @@ jobs:
         working-directory: app
         run: pyinstaller --noconfirm cntddupdateR.spec
 
-      - name: Guardar o executável (sem assinatura)
-        id: sem-assinatura
+      - name: Guardar o executável
         uses: actions/upload-artifact@v7
         with:
           name: cntddupdateR-${{ steps.versao.outputs.versao }}
           path: app/dist/cntddupdateR.exe
 
-      - name: Assinar com a SignPath
-        id: assinar
-        if: startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ORGANIZATION_ID != ''
-        uses: signpath/github-action-submit-signing-request@v3
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
-          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
-          github-artifact-id: ${{ steps.sem-assinatura.outputs.artifact-id }}
-          wait-for-completion: true
-          # cada assinatura precisa de aprovação manual no site da SignPath
-          wait-for-completion-timeout-in-seconds: 10800
-          output-artifact-directory: assinado
-          parameters: |
-            version: "${{ steps.versao.outputs.versao }}"
-
       - name: Publicar na Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3
         with:
-          files: ${{ steps.assinar.outcome == 'success' && 'assinado/cntddupdateR.exe' || 'app/dist/cntddupdateR.exe' }}
+          files: app/dist/cntddupdateR.exe
           generate_release_notes: true
