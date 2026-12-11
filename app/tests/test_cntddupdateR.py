@@ -110,3 +110,36 @@ def test_formato_do_registro():
     assert app.format_log("", "blank") == ""
     assert app.format_log("saída", "out") == " " * 10 + "saída"
     assert app.format_log("winget --version", "cmd").endswith("  $ winget --version")
+
+
+def test_tarefa_agendada_elevada_e_com_caminho_escapado():
+    exe = r"C:\Program Files\cntdd updateR & cia\cntddupdateR.exe"
+    conteudo = app.task_xml(exe, "S-1-5-21-1-2-3-1001")
+    assert "<RunLevel>HighestAvailable</RunLevel>" in conteudo
+    assert "<LogonType>InteractiveToken</LogonType>" in conteudo
+    assert "<UserId>S-1-5-21-1-2-3-1001</UserId>" in conteudo
+    assert "<Command>C:\\Program Files\\cntdd updateR &amp; cia\\cntddupdateR.exe</Command>" in conteudo
+    assert "<Arguments>--executar</Arguments>" in conteudo
+    assert "<WorkingDirectory>C:\\Program Files\\cntdd updateR &amp; cia</WorkingDirectory>" in conteudo
+    from xml.dom import minidom
+    minidom.parseString(conteudo.split("\n", 1)[1])  # XML bem formado
+
+
+def test_instala_so_quando_falta_ou_esta_desatualizado():
+    assert app.needs_install(None, "2.0.1")
+    assert app.needs_install("2.0.0", "2.0.1")
+    assert not app.needs_install("2.0.1", "2.0.1")
+    assert not app.needs_install("2.1.0", "2.0.1")  # versão baixada mais antiga não rebaixa
+
+
+def test_atalhos_com_aspas_simples_no_caminho():
+    script = app.shortcut_script(r"C:\Users\D'Ávila\cntddupdateR.exe")
+    assert "$lnk.TargetPath = 'C:\\Users\\D''Ávila\\cntddupdateR.exe'" in script
+    assert "GetFolderPath('Desktop')" in script and "GetFolderPath('Programs')" in script
+    remover = app.shortcut_script(r"C:\x\cntddupdateR.exe", remove=True)
+    assert "Remove-Item" in remover and "CreateShortcut" not in remover
+
+
+def test_fora_do_executavel_abre_a_janela_direto():
+    # rodando como script (não compilado), não há instalação nem tarefa
+    assert app.route_start([]) is True

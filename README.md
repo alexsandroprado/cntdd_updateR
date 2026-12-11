@@ -28,11 +28,16 @@ Antes de começar, o aplicativo avisa se o RStudio ou outra sessão do R está a
 ## Como usar
 
 1. Baixe o `cntddupdateR.exe` na página de [Releases](../../releases/latest).
-2. Feche o RStudio e outras sessões do R.
-3. Dê duplo clique no arquivo e clique em **Sim** no aviso de administrador.
-4. Confira a lista de etapas e clique em **Atualizar**.
+2. Antes de abrir, clique com o botão direito no arquivo, escolha **Propriedades**, marque **Desbloquear** e clique em **OK**. Assim o Windows não mostra o aviso de arquivo baixado da internet.
+3. Feche o RStudio e outras sessões do R.
+4. Dê duplo clique no arquivo e clique em **Sim** no aviso de administrador. Essa autorização só é pedida na primeira vez.
+5. Confira a lista de etapas e clique em **Atualizar**.
 
-O executável não tem assinatura digital. Por isso, na primeira vez o Windows pode mostrar o aviso "O Windows protegeu o computador": clique em **Mais informações** e depois em **Executar assim mesmo**. O código-fonte e a compilação ficam públicos neste repositório, para quem quiser conferir.
+No primeiro uso, o aplicativo se copia para `C:\Program Files\cntdd updateR`, registra uma tarefa agendada que o abre como administrador e cria o atalho **cntdd updateR** na Área de Trabalho e no Menu Iniciar. Das próximas vezes, use o atalho: a janela abre direto, sem o aviso do administrador (UAC) nem o do SmartScreen. Quando uma versão nova for baixada e aberta, ela atualiza a cópia instalada, pedindo a autorização mais uma vez.
+
+O executável não tem assinatura digital. Se o passo 2 for pulado, o Windows pode mostrar o aviso "O Windows protegeu o computador": clique em **Mais informações** e depois em **Executar assim mesmo**. O código-fonte e a compilação ficam públicos neste repositório, para quem quiser conferir.
+
+Para remover a tarefa, os atalhos e a cópia instalada, execute `cntddupdateR.exe --remover`.
 
 Passe o mouse sobre a coluna "Origem" para ver o comando exato de cada etapa. O botão **Salvar registro** grava tudo o que foi feito em um arquivo de texto.
 
