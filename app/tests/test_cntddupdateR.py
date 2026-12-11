@@ -143,3 +143,63 @@ def test_atalhos_com_aspas_simples_no_caminho():
 def test_fora_do_executavel_abre_a_janela_direto():
     # rodando como script (não compilado), não há instalação nem tarefa
     assert app.route_start([]) is True
+
+
+def test_rtools_e_opcional():
+    rtools = [s for s in app.STEPS if s["item"] == "Rtools"][0]
+    assert rtools["optional"] == "rtools"
+    assert sum(1 for s in app.STEPS if s.get("optional")) == 1
+
+
+def test_rtools_padrao_segue_escolha_salva_ou_instalacao():
+    assert app.default_options(prefs={}, rtools_found=False) == {"rtools": False}
+    assert app.default_options(prefs={}, rtools_found=True) == {"rtools": True}
+    assert app.default_options(prefs={"rtools": False}, rtools_found=True) == {"rtools": False}
+    assert app.default_options(prefs={"rtools": True}, rtools_found=False) == {"rtools": True}
+
+
+def test_verificacao_so_compila_com_rtools():
+    assert "SHLIB" in app.r_verify(["tidyverse"], build=True)
+    sem = app.r_verify(["tidyverse"], build=False)
+    assert "SHLIB" not in sem and "CNTDD_PKGOK" in sem
+
+
+def test_plano_mostra_rtools_opcional():
+    textos = " ".join(t for t, _ in app.plan_lines({"rtools": False}))
+    assert "Rtools" in textos and "não marcado, será pulado" in textos
+    textos = " ".join(t for t, _ in app.plan_lines({"rtools": True}))
+    assert "marcado, será incluído" in textos
+
+
+def _rodar_worker(opcoes, monkeypatch):
+    import queue
+    eventos = queue.Queue()
+    w = app.UpdateWorker(eventos, interactive=False, options=opcoes)
+    chamadas = []
+    monkeypatch.setattr(w, "check_winget", lambda: True)
+    monkeypatch.setattr(w, "step_winget_pkg", lambda i: chamadas.append(app.STEPS[i]["item"]))
+    monkeypatch.setattr(w, "step_tinytex", lambda i: None)
+    monkeypatch.setattr(w, "step_verify", lambda i: None)
+    monkeypatch.setattr(w, "get_rscript", lambda: None)
+    monkeypatch.setattr(app, "is_admin", lambda: True)
+    w.run()
+    linhas = []
+    while not eventos.empty():
+        linhas.append(eventos.get())
+    return chamadas, linhas
+
+
+def test_worker_pula_rtools_desmarcado(monkeypatch):
+    chamadas, eventos = _rodar_worker({"rtools": False}, monkeypatch)
+    assert "Rtools" not in chamadas and "R" in chamadas and "Quarto" in chamadas
+    idx = [s["item"] for s in app.STEPS].index("Rtools")
+    assert ("row", idx, {"state": "off", "status": "Não marcado (opcional)"}) in eventos
+    chamadas, _ = _rodar_worker({"rtools": True}, monkeypatch)
+    assert "Rtools" in chamadas
+
+
+def test_rtools_desmarcado_nao_conta_como_nao_executado():
+    estados = [dict(state="ok", before="", after="", status="")] * 3 + \
+              [dict(state="off", before="", after="", status="Não marcado (opcional)")]
+    texto, contagem = app.summarize(estados)
+    assert contagem["skipped"] == 0 and "não executado" not in texto

@@ -16,8 +16,11 @@ abre já como administrador e cria o atalho "cntdd updateR" na Área de Trabalho
 e no Menu Iniciar. Das próximas vezes, o atalho abre a janela sem o aviso do
 Windows. Para desfazer: cntddupdateR.exe --remover
 
+O Rtools é opcional: só entra na atualização quando a caixa ao lado do nome
+está marcada (ou, no modo silencioso, com --rtools ou se já estiver instalado).
+
 Modo silencioso (laboratórios):
-    cntddupdateR.exe --silencioso [--registro="C:\\caminho\\registro.txt"]
+    cntddupdateR.exe --silencioso [--registro="C:\\caminho\\registro.txt"] [--rtools | --sem-rtools]
     Executa todas as etapas sem janela e grava o registro em
     C:\\ProgramData\\cntdd_updateR\\ (ou no caminho indicado).
     Códigos de saída: 0 sucesso, 1 avisos, 2 falhas, 3 sem permissão de
@@ -31,6 +34,8 @@ Dependências (para executar ou compilar):
 import os
 import re
 import sys
+import json
+import glob
 import time
 import queue
 import base64
@@ -55,7 +60,7 @@ from PIL import Image
 # ---------------------------------------------------------------------------
 
 APP_NAME = "cntdd updateR"
-APP_VERSION = "2.0.2"  # fonte única da versão (o .spec e o workflow leem daqui)
+APP_VERSION = "2.0.3"  # fonte única da versão (o .spec e o workflow leem daqui)
 SITE_URL = "https://www.contabilidados.com.br"
 # cloud.r-project.org redireciona para o servidor do CRAN mais próximo
 CRAN_URL = "https://cloud.r-project.org"
@@ -167,21 +172,25 @@ def r_migrate_install(pkgs):
     ).replace("@@PK@@", vec).replace("@@CRAN@@", CRAN_URL)
 
 
-def r_verify(pkgs):
-    """Carrega os pacotes e compila um código C mínimo com o Rtools."""
+def r_verify(pkgs, build=True):
+    """Carrega os pacotes e, se pedido, compila um código C mínimo com o Rtools."""
     vec = "c(" + ", ".join(r_quote(p) for p in pkgs) + ")"
-    return (
+    code = (
         "options(warn = 1); "
         "for (p in @@PK@@) { ok <- tryCatch({ suppressPackageStartupMessages("
         "library(p, character.only = TRUE)); TRUE }, error = function(e) FALSE); "
-        "cat('CNTDD_PKGOK', p, ok, '\\n') }; "
+        "cat('CNTDD_PKGOK', p, ok, '\\n') }"
+    ).replace("@@PK@@", vec)
+    if not build:
+        return code
+    return code + "; " + (
         "d <- tempfile('cntdd'); dir.create(d); setwd(d); "
         "writeLines('int cntdd_teste(void) { return 0; }', 'teste.c'); "
         "out <- suppressWarnings(system2(file.path(R.home('bin'), 'R'), "
         "c('CMD', 'SHLIB', 'teste.c'), stdout = TRUE, stderr = TRUE)); "
         "ok <- file.exists(paste0('teste', .Platform$dynlib.ext)); "
         "if (!ok) writeLines(out); cat('CNTDD_BUILD', ok, '\\n')"
-    ).replace("@@PK@@", vec)
+    )
 
 
 QMD_TESTE = """---
@@ -232,8 +241,10 @@ STEPS = [
      "nota": "Linguagem R. Versões novas são instaladas ao lado das antigas."},
     {"kind": "winget", "item": "RStudio", "pkg": "Posit.RStudio",
      "nota": "Ambiente de desenvolvimento para o R."},
-    {"kind": "winget", "item": "Rtools", "pkg": "RProject.Rtools",
-     "nota": "Ferramentas para compilar pacotes R a partir do código-fonte."},
+    {"kind": "winget", "item": "Rtools", "pkg": "RProject.Rtools", "optional": "rtools",
+     "nota": "Opcional. Ferramentas para compilar pacotes R a partir do código-fonte (por exemplo, "
+             "pacotes do GitHub). Os pacotes do CRAN para Windows já vêm compilados e não precisam "
+             "dele. Marque a caixa ao lado do nome para instalar ou atualizar o Rtools."},
     {"kind": "winget", "item": "Quarto", "pkg": "Posit.Quarto",
      "nota": "Sistema de publicação da Posit para documentos, artigos, livros e sites."},
     {"kind": "winget", "item": "Pandoc", "pkg": "JohnMacFarlane.Pandoc",
@@ -266,7 +277,7 @@ STEPS = [
     {"kind": "verify", "item": "Verificação do ambiente", "origem": "Testes, sem instalar nada",
      "nota": "Testa se o ambiente funciona de fato. Não instala nem altera nada.",
      "comandos": ['Rscript -e "library(tidyverse); library(contabilidados); library(quarto)"',
-                  "R CMD SHLIB teste.c   (compila um código C mínimo com o Rtools)",
+                  "R CMD SHLIB teste.c   (compila um código C mínimo com o Rtools, se ele estiver marcado)",
                   "pandoc --version",
                   "quarto render teste.qmd   (documento HTML com um bloco de código R)",
                   "quarto list tools   (confere se o TinyTeX está instalado)"]},
@@ -325,6 +336,7 @@ STATE_STYLE = {
     "warn": (AMBAR, "!"),
     "error": (VERMELHO, "\u2715"),
     "skipped": (APAGADO, "\u2013"),
+    "off": (APAGADO, "\u2013"),
 }
 
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -828,6 +840,51 @@ def list_r_installations():
     return sorted(found.values(), reverse=True)
 
 
+def rtools_installed():
+    """Procura uma instalação do Rtools 4.x (C:\\rtools45, C:\\rtools44...) ou da série antiga."""
+    root = (os.environ.get("SystemDrive") or "C:") + "\\"
+    for folder in glob.glob(os.path.join(root, "rtools4*")) + glob.glob(os.path.join(root, "Rtools")):
+        if os.path.isdir(os.path.join(folder, "usr")):
+            return True
+    return False
+
+
+def prefs_path():
+    base = os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()
+    return os.path.join(base, "cntdd_updateR", "preferencias.json")
+
+
+def load_prefs():
+    try:
+        with open(prefs_path(), encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_prefs(data):
+    try:
+        os.makedirs(os.path.dirname(prefs_path()), exist_ok=True)
+        with open(prefs_path(), "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+    except OSError:
+        pass
+
+
+def default_options(prefs=None, rtools_found=None):
+    """Etapas opcionais: vale a última escolha salva; sem ela, o Rtools entra só se já estiver instalado."""
+    prefs = load_prefs() if prefs is None else prefs
+    rtools = prefs.get("rtools")
+    if not isinstance(rtools, bool):
+        rtools = rtools_installed() if rtools_found is None else rtools_found
+    return {"rtools": rtools}
+
+
+def optional_off_status(step):
+    return "Opcional: marque a caixa para incluir"
+
+
 def locate_rscript():
     """Rscript.exe da versão mais recente do R."""
     installs = list_r_installations()
@@ -877,7 +934,8 @@ def format_log(text, tag):
     return "%s  %s%s" % (datetime.now().strftime("%H:%M:%S"), "$ " if tag == "cmd" else "", text)
 
 
-def plan_lines():
+def plan_lines(options=None):
+    options = options or {}
     lines = [
         ("Nada foi alterado no seu computador até agora.", "head"),
         ("Ao clicar em Atualizar, o aplicativo confere se o winget está disponível "
@@ -885,7 +943,13 @@ def plan_lines():
         ("", None),
     ]
     for i, step in enumerate(STEPS):
-        lines.append(("%d. %s (%s)" % (i + 1, step["item"], step["origem"]), "plan"))
+        opt = step.get("optional")
+        if opt:
+            sel = "marcado, será incluído" if options.get(opt) else \
+                "não marcado, será pulado; marque a caixa ao lado do nome na tabela para incluir"
+            lines.append(("%d. %s (%s), opcional: %s" % (i + 1, step["item"], step["origem"], sel), "plan"))
+        else:
+            lines.append(("%d. %s (%s)" % (i + 1, step["item"], step["origem"]), "plan"))
         for c in step["comandos"]:
             lines.append(("     " + c, "muted" if "(consulta" in c else "cmd"))
     lines += [
@@ -913,9 +977,10 @@ class Cancelled(Exception):
 # ---------------------------------------------------------------------------
 
 class UpdateWorker:
-    def __init__(self, events, interactive=True):
+    def __init__(self, events, interactive=True, options=None):
         self.q = events
         self.interactive = interactive
+        self.options = dict(options or {})
         self.proc = None
         self.pending = None
         self.cancelled = False
@@ -1020,6 +1085,12 @@ class UpdateWorker:
             r_warned = False
             for idx, step in enumerate(STEPS):
                 kind = step["kind"]
+                opt = step.get("optional")
+                if opt and not self.options.get(opt):
+                    self.row(idx, state="off", status="Não marcado (opcional)")
+                    self.log("", "blank")
+                    self.log("%s não foi marcado: etapa opcional pulada." % step["item"], "muted")
+                    continue
                 if kind == "winget":
                     self.step_winget_pkg(idx)
                 elif kind == "tinytex":
@@ -1371,18 +1442,23 @@ class UpdateWorker:
         rscript = self.get_rscript()
         env = fresh_env()
 
+        build = bool(self.options.get("rtools")) or rtools_installed()
         if rscript:
             self.row(idx, status="Testando o R")
-            _, out = self.run_cmd([rscript, "-e", r_verify(R_PACKAGES)],
-                                  shown='Rscript -e "library(%s)" e R CMD SHLIB teste.c'
-                                        % "); library(".join(R_PACKAGES))
+            shown = 'Rscript -e "library(%s)"' % "); library(".join(R_PACKAGES)
+            _, out = self.run_cmd([rscript, "-e", r_verify(R_PACKAGES, build)],
+                                  shown=shown + (" e R CMD SHLIB teste.c" if build else ""))
             m = markers(out)
             loaded = {p[0]: p[1] == "TRUE" for p in m.get("CNTDD_PKGOK", []) if len(p) >= 2}
             for pkg in R_PACKAGES:
                 results.append(("O pacote %s carrega no R" % pkg, loaded.get(pkg, False),
                                 "reinstale com install.packages('%s')" % pkg))
-            results.append(("O Rtools compila código C", marker_value(m, "CNTDD_BUILD") == "TRUE",
-                            "reinicie o computador; se persistir, reinstale o Rtools"))
+            if build:
+                results.append(("O Rtools compila código C", marker_value(m, "CNTDD_BUILD") == "TRUE",
+                                "reinicie o computador; se persistir, reinstale o Rtools"))
+            else:
+                self.log("Teste de compilação pulado: o Rtools não foi marcado e não está instalado.",
+                         "muted")
         else:
             results.append(("O R está instalado", False, "verifique a etapa do R"))
 
@@ -1497,14 +1573,16 @@ class UpdaterApp(ctk.CTk):
         self.started_at = None
         self.notes = []
         self.rows = []
-        self.row_state = [dict(state="pending", before="", after="", status="Aguardando") for _ in STEPS]
+        self.options = default_options()
+        self.opt_boxes = {}
+        self.row_state = [self._initial_row(i) for i in range(len(STEPS))]
         self._dialog = None
 
         self._build_header()
         self._build_table()
         self._build_footer()
         self._build_log()
-        self._append_raw(plan_lines())
+        self._append_raw(plan_lines(self.options))
         if STARTUP_NOTES:
             self._append_logs(STARTUP_NOTES)
 
@@ -1638,19 +1716,35 @@ class UpdaterApp(ctk.CTk):
                 ("origem", step["origem"], self.f_body, APAGADO, "w"),
                 ("before", "", self.f_num, TEXTO, "e"),
                 ("after", "", self.f_num, TEXTO, "e"),
-                ("status", "Aguardando", self.f_body, APAGADO, "w"),
+                ("status", self.row_state[idx]["status"], self.f_body, APAGADO, "w"),
             ]
+            opt = step.get("optional")
             for i, (key, text, fnt, color, align) in enumerate(spec):
-                lbl = ctk.CTkLabel(grid, text=text, font=fnt, text_color=color, height=26,
-                                   anchor=align, fg_color=PAPEL, corner_radius=0)
-                lbl.grid(row=r, column=i, sticky="ew", padx=pad(i))
+                if key == "item" and opt:
+                    # etapa opcional: a caixa ao lado do nome decide se ela entra na atualização
+                    box_var = tk.BooleanVar(value=bool(self.options.get(opt)))
+                    lbl = ctk.CTkCheckBox(
+                        grid, text=text, font=fnt, text_color=TEXTO, variable=box_var,
+                        onvalue=True, offvalue=False, checkbox_width=17, checkbox_height=17,
+                        border_width=2, corner_radius=4, fg_color=LARANJA, hover_color=LARANJA_HOVER,
+                        border_color=APAGADO, bg_color=PAPEL,
+                        command=lambda k=opt, v=box_var, i=idx: self._toggle_optional(k, v, i))
+                    lbl.grid(row=r, column=i, sticky="w", padx=pad(i))
+                    Tooltip(lbl, "Opcional. Marque para instalar ou atualizar o %s; desmarque para "
+                                 "pular esta etapa. A escolha fica salva para as próximas vezes."
+                            % step["item"], self.tip_font)
+                    self.opt_boxes[opt] = lbl
+                else:
+                    lbl = ctk.CTkLabel(grid, text=text, font=fnt, text_color=color, height=26,
+                                       anchor=align, fg_color=PAPEL, corner_radius=0)
+                    lbl.grid(row=r, column=i, sticky="ew", padx=pad(i))
                 cells[key] = lbl
             cells["origem"].configure(cursor="question_arrow")
             tip = "\n".join(step["comandos"])
             if step.get("nota"):
                 tip = step["nota"] + "\n\n" + tip
             Tooltip(cells["origem"], tip, self.tip_font)
-            for w in [strip] + list(cells.values()):
+            for w in [strip] + [c for c in cells.values() if not isinstance(c, ctk.CTkCheckBox)]:
                 w.bind("<Button-1>", lambda e, i=idx: self._jump_to_step(i))
             self.rows.append((strip, cells))
             r += 1
@@ -1885,15 +1979,36 @@ class UpdaterApp(ctk.CTk):
         bg = FAIXA_ATIVA if data["state"] == "running" else PAPEL
         strip.configure(bg=bg)
         for lbl in cells.values():
-            lbl.configure(fg_color=bg)
+            if isinstance(lbl, ctk.CTkCheckBox):
+                lbl.configure(bg_color=bg)
+            else:
+                lbl.configure(fg_color=bg)
         cells["num"].configure(text=symbol or str(idx + 1), text_color=color)
         cells["before"].configure(text=data["before"])
         cells["after"].configure(text=data["after"])
         cells["status"].configure(text=data["status"], text_color=color)
 
+    def _initial_row(self, idx):
+        step = STEPS[idx]
+        opt = step.get("optional")
+        status = optional_off_status(step) if opt and not self.options.get(opt) else "Aguardando"
+        return dict(state="pending", before="", after="", status=status)
+
+    def _toggle_optional(self, key, var, idx):
+        self.options[key] = bool(var.get())
+        prefs = load_prefs()
+        prefs[key] = self.options[key]
+        save_prefs(prefs)
+        if not self.running:
+            self.row_state[idx] = self._initial_row(idx)
+            self._set_row(idx)
+        self._append_logs([("%s %s: a escolha fica salva para as próximas vezes."
+                            % (STEPS[idx]["item"], "marcado" if self.options[key] else "desmarcado"),
+                            "muted")])
+
     def _reset_rows(self):
         for idx in range(len(STEPS)):
-            self.row_state[idx] = dict(state="pending", before="", after="", status="Aguardando")
+            self.row_state[idx] = self._initial_row(idx)
             self._set_row(idx)
 
     # --- execução ----------------------------------------------------------
@@ -1916,7 +2031,9 @@ class UpdaterApp(ctk.CTk):
         self.log.delete("1.0", "end")
         self.log.configure(state="disabled")
         self._append_logs([("Início da atualização (%s %s)" % (APP_NAME, APP_VERSION), "head")])
-        self.worker = UpdateWorker(self.events)
+        for box in self.opt_boxes.values():
+            box.configure(state="disabled")
+        self.worker = UpdateWorker(self.events, options=self.options)
         threading.Thread(target=self.worker.run, daemon=True).start()
         self._tick()
 
@@ -1973,6 +2090,8 @@ class UpdaterApp(ctk.CTk):
 
     def _finish(self):
         self.running = False
+        for box in self.opt_boxes.values():
+            box.configure(state="normal")
         el = int(time.time() - self.started_at)
         tempo = "%02d:%02d" % (el // 60, el % 60)
         self.elapsed_lbl.configure(text=tempo)
@@ -2025,7 +2144,7 @@ class UpdaterApp(ctk.CTk):
 # Modo silencioso (sem janela), para laboratórios
 # ---------------------------------------------------------------------------
 
-def run_silent(log_path=None):
+def run_silent(log_path=None, options=None):
     if not log_path:
         base = os.path.join(os.environ.get("ProgramData") or tempfile.gettempdir(), "cntdd_updateR")
         os.makedirs(base, exist_ok=True)
@@ -2049,8 +2168,11 @@ def run_silent(log_path=None):
         if progs:
             write("Programas abertos que podem impedir a atualização: %s." % ", ".join(progs), "warn")
 
+        options = options or default_options()
+        write("Rtools: %s." % ("incluído" if options.get("rtools") else
+                               "pulado (opcional; use --rtools para incluir)"), "info")
         events = queue.Queue()
-        worker = UpdateWorker(events, interactive=False)
+        worker = UpdateWorker(events, interactive=False, options=options)
         threading.Thread(target=worker.run, daemon=True).start()
         row_state = [dict(state="pending", before="", after="", status="Aguardando") for _ in STEPS]
         notes, no_winget = [], False
@@ -2096,7 +2218,12 @@ def main():
                 log_path = a.split("=", 1)[1].strip('"')
             elif a.lower() == "--registro" and i + 1 < len(args):
                 log_path = args[i + 1]
-        sys.exit(run_silent(log_path))
+        options = default_options()
+        if "--rtools" in lowered:
+            options["rtools"] = True
+        elif "--sem-rtools" in lowered:
+            options["rtools"] = False
+        sys.exit(run_silent(log_path, options))
     if not route_start(args):
         return
     ctk.set_appearance_mode("light")
