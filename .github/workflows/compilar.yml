@@ -65,4 +65,4 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           files: app/dist/cntddupdateR.exe
-          generate_release_notes: true
+          # sem generate_release_notes: a descrição escrita na Release é mantida
