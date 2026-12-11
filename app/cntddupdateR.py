@@ -46,7 +46,7 @@ from PIL import Image
 # ---------------------------------------------------------------------------
 
 APP_NAME = "cntdd updateR"
-APP_VERSION = "2.0.0"  # fonte única da versão (o .spec e o workflow leem daqui)
+APP_VERSION = "2.0.1"  # fonte única da versão (o .spec e o workflow leem daqui)
 SITE_URL = "https://www.contabilidados.com.br"
 # cloud.r-project.org redireciona para o servidor do CRAN mais próximo
 CRAN_URL = "https://cloud.r-project.org"
