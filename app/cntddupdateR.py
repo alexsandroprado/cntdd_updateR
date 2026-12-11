@@ -10,6 +10,12 @@ contabilidados e quarto e, ao final, testa se o ambiente funciona.
 Cada comando executado, as versões antes e depois e a saída completa dos
 programas ficam visíveis na janela e podem ser salvas em um arquivo de texto.
 
+Primeiro uso: o aplicativo pede a permissão de administrador uma única vez, se
+copia para C:\\Program Files\\cntdd updateR, registra uma tarefa agendada que o
+abre já como administrador e cria o atalho "cntdd updateR" na Área de Trabalho
+e no Menu Iniciar. Das próximas vezes, o atalho abre a janela sem o aviso do
+Windows. Para desfazer: cntddupdateR.exe --remover
+
 Modo silencioso (laboratórios):
     cntddupdateR.exe --silencioso [--registro="C:\\caminho\\registro.txt"]
     Executa todas as etapas sem janela e grava o registro em
@@ -27,6 +33,8 @@ import re
 import sys
 import time
 import queue
+import base64
+import ntpath
 import shutil
 import ctypes
 import platform
@@ -36,6 +44,7 @@ import subprocess
 import tkinter as tk
 from datetime import datetime
 from tkinter import messagebox, filedialog, font as tkfont
+from xml.sax.saxutils import escape as xml_escape
 
 import customtkinter as ctk
 from PIL import Image
@@ -46,7 +55,7 @@ from PIL import Image
 # ---------------------------------------------------------------------------
 
 APP_NAME = "cntdd updateR"
-APP_VERSION = "2.0.1"  # fonte única da versão (o .spec e o workflow leem daqui)
+APP_VERSION = "2.0.2"  # fonte única da versão (o .spec e o workflow leem daqui)
 SITE_URL = "https://www.contabilidados.com.br"
 # cloud.r-project.org redireciona para o servidor do CRAN mais próximo
 CRAN_URL = "https://cloud.r-project.org"
@@ -455,15 +464,277 @@ def is_admin():
 
 def relaunch_as_admin():
     """Reabre o aplicativo pedindo permissão de administrador (UAC)."""
+    params = [a for a in sys.argv[1:] if a.lower() != RUN_ARG]
+    if not any(a.lower().startswith(USER_ARG) for a in params):
+        params.append(USER_ARG + (current_user_sid() or ""))  # quem clicou, para o atalho sem aviso
+    return relaunch_elevated(params)
+
+
+def relaunch_elevated(params):
+    """Abre o executável como administrador com os parâmetros indicados."""
     if getattr(sys, "frozen", False):
-        exe, params = sys.executable, subprocess.list2cmdline(sys.argv[1:])
+        exe, args = sys.executable, list(params)
     else:
-        exe = sys.executable
-        params = subprocess.list2cmdline([os.path.abspath(sys.argv[0])] + sys.argv[1:])
+        exe, args = sys.executable, [os.path.abspath(sys.argv[0])] + list(params)
     try:
-        return ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, params, None, 1) > 32
+        return ctypes.windll.shell32.ShellExecuteW(
+            None, "runas", exe, subprocess.list2cmdline(args), None, 1) > 32
     except Exception:
         return False
+
+
+# ---------------------------------------------------------------------------
+# Atalho sem aviso do Windows (mesmo esquema do Atualizar Apps)
+# ---------------------------------------------------------------------------
+# No primeiro uso, o aplicativo pede a permissão de administrador uma vez, se
+# copia para "Arquivos de Programas" (pasta que só administradores alteram, para
+# que nenhum outro programa troque o executável que a tarefa abre), registra uma
+# tarefa agendada que o abre já como administrador e cria o atalho na Área de
+# Trabalho e no Menu Iniciar. O atalho aponta para a cópia instalada, que não
+# tem a marca de "baixado da internet": por isso não há aviso do SmartScreen
+# nem do UAC nas próximas vezes.
+
+TASK_NAME = "cntdd updateR"
+SHORTCUT_NAME = "cntdd updateR"
+INSTALL_ARG, RUN_ARG, REMOVE_ARG, USER_ARG = "--instalar", "--executar", "--remover", "--usuario="
+STARTUP_NOTES = []  # mensagens da instalação, exibidas no registro da janela
+
+
+def install_dir():
+    base = os.environ.get("ProgramW6432") or os.environ.get("ProgramFiles") or r"C:\Program Files"
+    return os.path.join(base, APP_NAME)
+
+
+def installed_exe():
+    return os.path.join(install_dir(), "cntddupdateR.exe")
+
+
+def installed_version():
+    try:
+        with open(os.path.join(install_dir(), "versao.txt"), encoding="utf-8") as fh:
+            return fh.read().strip() or None
+    except OSError:
+        return None
+
+
+def needs_install(installed, current):
+    """Instala quando não há cópia instalada ou quando ela é de uma versão anterior."""
+    return not installed or vkey(installed) < vkey(current)
+
+
+def is_installed_copy():
+    return os.path.normcase(os.path.abspath(sys.executable)) == os.path.normcase(installed_exe())
+
+
+def run_quiet(cmd, timeout=90):
+    """Executa um comando sem janela; devolve (código de saída, saída)."""
+    try:
+        p = subprocess.run(cmd, capture_output=True, timeout=timeout, creationflags=CREATE_NO_WINDOW)
+        return p.returncode, decode(p.stdout) + decode(p.stderr)
+    except Exception as exc:
+        return -1, str(exc)
+
+
+def run_powershell(script):
+    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    return run_quiet(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                      "-EncodedCommand", encoded])
+
+
+def ps_quote(text):
+    return "'" + text.replace("'", "''") + "'"
+
+
+def task_exists():
+    return run_quiet(["schtasks.exe", "/query", "/tn", TASK_NAME])[0] == 0
+
+
+def current_user_sid():
+    rc, out = run_quiet(["whoami.exe", "/user", "/fo", "csv", "/nh"])
+    m = re.search(r'"(S-1-[0-9-]+)"', out) if rc == 0 else None
+    return m.group(1) if m else None
+
+
+def task_xml(exe, sid):
+    """Tarefa sob demanda que abre o aplicativo com privilégios elevados na sessão do usuário."""
+    e = xml_escape
+    return (
+        '<?xml version="1.0" encoding="UTF-16"?>\r\n'
+        '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">\r\n'
+        '  <RegistrationInfo>\r\n'
+        '    <Description>Abre o %s como administrador, sem o aviso do UAC. '
+        'Disparada pelo atalho "%s".</Description>\r\n'
+        '  </RegistrationInfo>\r\n'
+        '  <Principals>\r\n'
+        '    <Principal id="Author">\r\n'
+        '      <UserId>%s</UserId>\r\n'
+        '      <LogonType>InteractiveToken</LogonType>\r\n'
+        '      <RunLevel>HighestAvailable</RunLevel>\r\n'
+        '    </Principal>\r\n'
+        '  </Principals>\r\n'
+        '  <Settings>\r\n'
+        '    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\r\n'
+        '    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\r\n'
+        '    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\r\n'
+        '    <AllowHardTerminate>true</AllowHardTerminate>\r\n'
+        '    <StartWhenAvailable>false</StartWhenAvailable>\r\n'
+        '    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>\r\n'
+        '    <AllowStartOnDemand>true</AllowStartOnDemand>\r\n'
+        '    <Enabled>true</Enabled>\r\n'
+        '    <Hidden>false</Hidden>\r\n'
+        '    <RunOnlyIfIdle>false</RunOnlyIfIdle>\r\n'
+        '    <WakeToRun>false</WakeToRun>\r\n'
+        '    <ExecutionTimeLimit>PT6H</ExecutionTimeLimit>\r\n'
+        '    <Priority>5</Priority>\r\n'
+        '  </Settings>\r\n'
+        '  <Actions Context="Author">\r\n'
+        '    <Exec>\r\n'
+        '      <Command>%s</Command>\r\n'
+        '      <Arguments>%s</Arguments>\r\n'
+        '      <WorkingDirectory>%s</WorkingDirectory>\r\n'
+        '    </Exec>\r\n'
+        '  </Actions>\r\n'
+        '</Task>\r\n'
+    ) % (e(APP_NAME), e(SHORTCUT_NAME), e(sid), e(exe), RUN_ARG, e(ntpath.dirname(exe)))
+
+
+def shortcut_script(exe, remove=False):
+    """Script do PowerShell que cria (ou apaga) os atalhos na Área de Trabalho e no Menu Iniciar."""
+    lines = ["$ErrorActionPreference = 'Stop'",
+             "$sh = New-Object -ComObject WScript.Shell",
+             "foreach ($pasta in @([Environment]::GetFolderPath('Desktop'), "
+             "[Environment]::GetFolderPath('Programs'))) {",
+             "  $arq = Join-Path $pasta %s" % ps_quote(SHORTCUT_NAME + ".lnk")]
+    if remove:
+        lines.append("  if (Test-Path -LiteralPath $arq) { Remove-Item -LiteralPath $arq -Force }")
+    else:
+        lines += ["  $lnk = $sh.CreateShortcut($arq)",
+                  "  $lnk.TargetPath = %s" % ps_quote(exe),
+                  "  $lnk.WorkingDirectory = %s" % ps_quote(ntpath.dirname(exe)),
+                  "  $lnk.IconLocation = %s" % ps_quote(exe + ",0"),
+                  "  $lnk.Description = %s" % ps_quote("Instala e atualiza o ambiente R do contabiliDados"),
+                  "  $lnk.Save()"]
+    lines.append("}")
+    return "\n".join(lines)
+
+
+def install_app():
+    """Copia o aplicativo, registra a tarefa elevada e cria os atalhos (exige administrador)."""
+    folder, destino = install_dir(), installed_exe()
+    os.makedirs(folder, exist_ok=True)
+    if not is_installed_copy():
+        try:
+            shutil.copyfile(sys.executable, destino)
+        except OSError:
+            raise RuntimeError("não foi possível copiar o aplicativo para %s. Feche a outra janela "
+                               "do cntdd updateR que estiver aberta e tente de novo." % folder)
+    try:
+        os.remove(destino + ":Zone.Identifier")  # marca de "arquivo baixado da internet"
+    except OSError:
+        pass
+    with open(os.path.join(folder, "versao.txt"), "w", encoding="utf-8") as fh:
+        fh.write(APP_VERSION)
+
+    sid = current_user_sid()
+    if not sid:
+        raise RuntimeError("não foi possível identificar o usuário do Windows.")
+    # o XML fica na pasta do programa, que só administradores alteram, até a tarefa ser criada
+    xml_path = os.path.join(folder, "tarefa.xml")
+    with open(xml_path, "w", encoding="utf-16", newline="") as fh:
+        fh.write(task_xml(destino, sid))
+    try:
+        rc, out = run_quiet(["schtasks.exe", "/create", "/tn", TASK_NAME, "/xml", xml_path, "/f"])
+    finally:
+        try:
+            os.remove(xml_path)
+        except OSError:
+            pass
+    if rc != 0:
+        raise RuntimeError("não foi possível criar a tarefa agendada (código %s). %s" % (rc, out.strip()))
+
+    notes = [("Instalado em %s. A tarefa agendada \"%s\" abre o aplicativo como administrador."
+              % (folder, TASK_NAME), "ok")]
+    rc, out = run_powershell(shortcut_script(destino))
+    if rc == 0:
+        notes.append(("Atalho \"%s\" criado na Área de Trabalho e no Menu Iniciar. Das próximas vezes, "
+                      "use o atalho: a janela abre sem o aviso do Windows." % SHORTCUT_NAME, "ok"))
+    else:
+        notes.append(("A tarefa foi criada, mas não foi possível criar o atalho: %s" % out.strip(), "warn"))
+    return notes
+
+
+def uninstall_app():
+    """Remove a tarefa, os atalhos e, se possível, a cópia instalada (exige administrador)."""
+    run_quiet(["schtasks.exe", "/delete", "/tn", TASK_NAME, "/f"])
+    run_powershell(shortcut_script(installed_exe(), remove=True))
+    left = []
+    for name in ("cntddupdateR.exe", "versao.txt"):
+        path = os.path.join(install_dir(), name)
+        try:
+            if os.path.exists(path):
+                os.remove(path)
+        except OSError:
+            left.append(path)
+    try:
+        os.rmdir(install_dir())
+    except OSError:
+        pass
+    return left
+
+
+def route_start(args):
+    """Decide o que fazer ao abrir o aplicativo sem o modo silencioso.
+
+    Devolve True para abrir a janela neste processo, ou False quando outro
+    processo (a tarefa agendada ou a cópia elevada) vai abri-la."""
+    if sys.platform != "win32" or not getattr(sys, "frozen", False):
+        return True
+    lowered = [a.lower() for a in args]
+    if RUN_ARG in lowered:  # aberto pela tarefa agendada
+        return True
+    if REMOVE_ARG in lowered:
+        if not is_admin():
+            relaunch_elevated([REMOVE_ARG])
+            return False
+        left = uninstall_app()
+        msg = "A tarefa agendada e os atalhos do %s foram removidos." % APP_NAME
+        if left:
+            msg += ("\n\nNão foi possível apagar a cópia instalada. Feche o aplicativo e apague a pasta:\n%s"
+                    % install_dir())
+        root = tk.Tk()
+        root.withdraw()
+        messagebox.showinfo(APP_NAME, msg, parent=root)
+        root.destroy()
+        return False
+
+    if not is_admin():
+        installed = installed_version()
+        if (not needs_install(installed, APP_VERSION) and os.path.isfile(installed_exe())
+                and task_exists()):
+            # já instalado: a tarefa abre a janela como administrador, sem aviso
+            if run_quiet(["schtasks.exe", "/run", "/tn", TASK_NAME])[0] == 0:
+                return False
+        # primeiro uso (ou versão nova): pede a permissão de administrador uma vez
+        sid = current_user_sid() or ""
+        if relaunch_elevated([INSTALL_ARG, USER_ARG + sid]):
+            return False
+        return True  # permissão negada: abre a janela sem ela (a janela oferece reabrir)
+
+    # já é administrador: instala (ou atualiza) o atalho e abre a janela
+    origem = next((a.split("=", 1)[1] for a in args if a.lower().startswith(USER_ARG)), "")
+    if origem and origem != (current_user_sid() or ""):
+        # a permissão veio de outra conta (usuário padrão que digitou a senha de um administrador):
+        # a tarefa não funcionaria para quem clicou, então só abre a janela
+        STARTUP_NOTES.append(("A permissão de administrador veio de outra conta do Windows. O atalho sem "
+                              "aviso não foi criado; o aplicativo continua pedindo a permissão a cada uso.",
+                              "warn"))
+        return True
+    if INSTALL_ARG in lowered or needs_install(installed_version(), APP_VERSION) or not task_exists():
+        try:
+            STARTUP_NOTES.extend(install_app())
+        except Exception as exc:
+            STARTUP_NOTES.append(("O atalho sem aviso não foi criado: %s" % exc, "warn"))
+    return True
 
 
 def running_r_programs():
@@ -1234,6 +1505,8 @@ class UpdaterApp(ctk.CTk):
         self._build_footer()
         self._build_log()
         self._append_raw(plan_lines())
+        if STARTUP_NOTES:
+            self._append_logs(STARTUP_NOTES)
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(60, self._poll)
@@ -1824,6 +2097,8 @@ def main():
             elif a.lower() == "--registro" and i + 1 < len(args):
                 log_path = args[i + 1]
         sys.exit(run_silent(log_path))
+    if not route_start(args):
+        return
     ctk.set_appearance_mode("light")
     app = UpdaterApp()
     app.mainloop()
